@@ -279,7 +279,7 @@
   get('#bg').textContent='预览底色 · '+['棋盘格','黑','白'][bgIndex]
  }
  const pause=get('#pause'),back=get('#back'),next=get('#next'),full=get('#full'),seek=get('#seek'),review=get('#review'),details=get('#details')
- let owner,lib,frozen=false,wasPaused=false,exporting=false,time=0,animation=null
+ let owner,lib,frozenState,frozen=false,wasPaused=false,exporting=false,time=0,animation=null
  const hooks=new WeakSet()
  const active=()=>items[list.selectedIndex]
  review.insertAdjacentHTML('afterbegin','<select aria-label="动画" id="anim" style="width:100%;max-width:100%;margin:5px 0"></select>')
@@ -335,15 +335,19 @@
   const n=nodes.includes(prev?.node)?prev.node:nodes[0]
   let p=pixiNodes.get(n)
   if(!p){
-   let paused=false,oldSpeed=1
+   let stoppedState=null,oldSpeed=1
    p={canvas,renderer,P,pixi:true,node:n,
     get skeleton(){return n.skeleton},get animationState(){return n.state},
     get disposed(){return n.destroyed||!n.skeleton},
-    get paused(){return paused},set paused(v){
-     if(!!v===paused||!n.state)return
-     if(v){oldSpeed=n.state.timeScale;n.state.timeScale=0}
-     else n.state.timeScale=oldSpeed
-     paused=!!v
+    get paused(){return !!stoppedState},set paused(v){
+     if(v&&!stoppedState){
+      const state=n.state
+      if(!state)return
+      oldSpeed=state.timeScale;stoppedState=state;state.timeScale=0
+     }else if(!v&&stoppedState){
+      // A page may replace node.state while the preview is open.
+      stoppedState.timeScale=oldSpeed;stoppedState=null
+     }
     }}
    pixiNodes.set(n,p)
   }
@@ -428,9 +432,30 @@
   }
   return true
  }
+ // One failing runtime destructor must not interrupt other cleanup or lock the UI.
+ let cleanupWarned=false
+ function release(action){
+  try{action();return true}
+  catch(error){
+   if(!cleanupWarned){cleanupWarned=true;console.warn('WikiSpine 预览资源清理异常',error)}
+   return false
+  }
+ }
+ function destroyPixi(group,clone){
+  const options={children:true,texture:false,textureSource:false,baseTexture:false}
+  if(!group||!release(()=>group.destroy(options))){
+   release(()=>{if(!clone.destroyed)clone.destroy?.(options)})
+  }
+ }
+ function dropFrame(){
+  const frame=current
+  current=null;view=null;extent=null
+  if(frame?.dispose)release(()=>frame.dispose())
+ }
  function cancelSeek(){
   if(seekJob===null)return
-  cancelAnimationFrame(seekJob);seekJob=null
+  const id=seekJob;seekJob=null
+  release(()=>cancelAnimationFrame(id))
   play.disabled=full.disabled=btn.disabled=false
  }
  function pixiFrame(slice){
@@ -438,17 +463,18 @@
   const v8=parseInt(P.VERSION)>=8
   if(!source||!renderer?.render)throw Error('请等角色加载完成')
   const clone=v8?new node.constructor({skeletonData:source.data,autoUpdate:false,darkTint:node.darkTint}):new node.constructor(source.data)
-  clone.autoUpdate=false
-  const group=new P.Container()
-  group.addChild(clone)
+  let group
   try{
+   clone.autoUpdate=false
+   group=new P.Container()
+   group.addChild(clone)
    const sk=clone.skeleton
    if(source.skin)sk.setSkin(source.skin)
    resetPose(sk)
    const e=clone.state.setAnimation(0,animation.name,false)
    if(source.data.physicsConstraints?.length){
     if(!solvePhysics(sk,e,(_,dt)=>clone.update(dt),slice)){
-     group.destroy({children:true,texture:false,textureSource:false,baseTexture:false})
+     destroyPixi(group,clone)
      return null
     }
    }else{e.trackTime=time;clone.update(0)}
@@ -462,15 +488,15 @@
     const base=tex?.texture?.source||tex?.source||tex?.baseTexture||tex?.texture?.baseTexture||region?.page
     if(base?.width)imgs.set(base,(base.pixelWidth||base.width)+'×'+(base.pixelHeight||base.height))
    }
-   return {pixi:true,group,clone,renderer,P,v8,box,imgs,id:Math.round(time*1e6)+'us',dispose(){group.destroy({children:true,texture:false,textureSource:false,baseTexture:false})}}
-  }catch(e){group.destroy({children:true});throw e}
+   return {pixi:true,group,clone,renderer,P,v8,box,imgs,id:Math.round(time*1e6)+'us',dispose(){destroyPixi(group,clone)}}
+  }catch(e){destroyPixi(group,clone);throw e}
  }
  function drawPixi(f,ctx,W,H,k,roi){
   const {renderer:r,clone,group,P,v8,box}=f
   const tile=Math.min(1250,Math.max(W,H))
   const target=P.RenderTexture.create({width:tile,height:tile,resolution:1})
-  clone.scale.set(k,k)
   try{
+   clone.scale.set(k,k)
    for(let y=0;y<H;y+=tile)for(let x=0;x<W;x+=tile){
     clone.position.set((roi?-roi.x:W/2)-x-box.x*k,(roi?-roi.y:H/2)-y-box.y*k)
     if(v8)r.render({container:group,target,clear:true,clearColor:[0,0,0,0]})
@@ -480,7 +506,7 @@
     const w=Math.min(tile,W-x),h=Math.min(tile,H-y)
     ctx.drawImage(image,0,0,w,h,x,y,w,h)
    }
-  }finally{target.destroy(true)}
+  }finally{release(()=>target.destroy(true))}
  }
 
  function runtimeInfo(){
@@ -712,7 +738,10 @@
  }
  function endLens(){
   pinned=false;pin.textContent='放大镜'
-  held=null;clearTimeout(delayLens);cancelAnimationFrame(lensRAF);lensRAF=0;glassBox.hidden=true
+  held=null;glassBox.hidden=true
+  const id=lensRAF;lensRAF=0
+  if(delayLens){release(()=>clearTimeout(delayLens));delayLens=0}
+  if(id)release(()=>cancelAnimationFrame(id))
  }
  function drawLens(){
   lensRAF=0
@@ -840,23 +869,38 @@
  }
  function resume(seekLive){
   if(!frozen)return
-  stopPlayback();cancelSeek();physicsCache=null
-  endLens();current?.dispose?.();current=null;extent=null;raw.width=0;view=null;focused.width=0;originalView=false
   const p=owner
+  // Stop the page hook from pausing the player again, even during reentrant callbacks.
+  frozen=false
   try{
-   const state=p.animationState,entry=state.getCurrent?.(0)??state.getTrack?.(0)
-   if(seekLive&&!p.disposed&&entry?.animation===animation&&!entry.mixingFrom&&!entry.next&&
-    state.tracks.filter(Boolean).length===1&&entry.animationStart===0&&entry.animationEnd===animation.duration){
+   if(seekJob!==null)msg.textContent=''
+   if(!seekLive||p.disposed||p.animationState!==frozenState)return
+   const state=frozenState,entry=state.getCurrent?.(0)??state.getTrack?.(0)
+   if(entry?.animation===animation&&!entry.mixingFrom&&!entry.next&&
+    state.tracks?.filter(Boolean).length===1&&entry.animationStart===0&&entry.animationEnd===animation.duration){
     const t=entry.reverse?animation.duration-time:time
     entry.trackTime=entry.trackLast=entry.nextTrackLast=t
     entry.animationLast=entry.nextAnimationLast=entry.getAnimationTime()
     resetPose(p.skeleton);if(p.pixi)p.node.update(0);else{state.apply(p.skeleton);p.skeleton.updateWorldTransform(lib.Physics?.update)}
     p.playTime=time
     msg.textContent=''
-   }else if(seekLive)msg.textContent='已恢复网页原动画'
+   }else msg.textContent='已恢复网页原动画'
+  }catch{
+   msg.textContent='网页播放器无法同步选中帧，已退出预览'
   }finally{
-   p.paused=wasPaused;frozen=false;review.hidden=true;pause.textContent='暂停'
-   btn.textContent='高清保存';get('#instant').disabled=false;freeSurface()
+   // Restore the page before touching any disposable preview objects.
+   try{p.paused=wasPaused}
+   catch{
+    try{p.paused=wasPaused}
+    catch{msg.textContent='网页播放器未能恢复，请使用网页播放控件'}
+   }
+   review.hidden=true;pause.textContent='暂停'
+   btn.textContent='高清保存';get('#instant').disabled=false
+   stopPlayback();cancelSeek();endLens()
+   physicsCache=null;owner=lib=animation=frozenState=null;originalView=false
+   dropFrame()
+   raw.width=focused.width=preview.width=glass.width=0
+   freeSurface()
   }
  }
  function freeze(){
@@ -865,11 +909,12 @@
    selectPlayer()
    anim.replaceChildren(...owner.skeleton.data.animations.map(a=>new Option(a.name+' · '+a.duration.toFixed(3)+' s',a.name)))
    anim.value=animation.name
-   wasPaused=owner.paused;owner.paused=true;frozen=true
+   wasPaused=owner.paused;frozenState=owner.animationState
+   frozen=true;owner.paused=true
    pause.textContent='返回网页';btn.textContent='存选中帧';get('#instant').disabled=true
    opts.hidden=true;review.hidden=false
    return true
-  }catch(e){msg.textContent=e.message;return false}
+  }catch(e){resume(false);msg.textContent=e.message;return false}
  }
  const playbackMenu=get('#playbackMenu'),togglePlayback=get('#togglePlayback')
  togglePlayback.onclick=()=>{
@@ -881,9 +926,13 @@
  let playback=null,lastTick=0
  function stopPlayback(){
   if(playback===null)return
-  cancelAnimationFrame(playback)
-  playback=null
+  const id=playback;playback=null
   play.textContent='播放'
+  release(()=>cancelAnimationFrame(id))
+ }
+ function queuePlayback(){
+  const id=requestAnimationFrame(()=>{if(frozen&&playback===id)advance()})
+  playback=id
  }
  function pausePreview(){
   if(playback!==null)show(time)
@@ -894,7 +943,7 @@
   lastTick=now
   if(t>=duration&&!loop.checked)return show(duration)
   show(t%duration,true)
-  if(current)playback=requestAnimationFrame(advance)
+  if(current)queuePlayback()
   else stopPlayback()
  }
  play.onclick=()=>{
@@ -903,7 +952,7 @@
   if(time>=animation.duration)show(0)
   lastTick=performance.now()
   play.textContent='暂停'
-  playback=requestAnimationFrame(advance)
+  queuePlayback()
  }
  speed.onchange=()=>{if(playback!==null)lastTick=performance.now()}
  seek.onpointerdown=seconds.onfocus=pausePreview
@@ -917,7 +966,7 @@
   play.disabled=!(animation.duration>0)
   seek.max=animation.duration;seek.value=time;seconds.max=animation.duration;seconds.value=+time.toFixed(6)
   statusLine()
-  endLens();view=null;viewMode.hidden=true;extent=null;current?.dispose?.();current=null
+  endLens();viewMode.hidden=true;dropFrame()
   renderPreview(playing)
  }
  function renderPreview(playing){
@@ -929,7 +978,11 @@
     still.width=0
     play.disabled=full.disabled=btn.disabled=true
     msg.textContent='正在计算物理帧…'
-    seekJob=requestAnimationFrame(()=>{cancelSeek();renderPreview(false)})
+    const id=requestAnimationFrame(()=>{
+     if(!frozen||seekJob!==id)return
+     cancelSeek();renderPreview(false)
+    })
+    seekJob=id
     return
    }
    current=f
@@ -940,7 +993,7 @@
    still.width=source.width;still.height=source.height
    textureInfo(f);updatePreview();msg.textContent=''
   }
-  catch(e){current?.dispose?.();current=null;still.width=0;msg.textContent=e.message}
+  catch(e){dropFrame();still.width=0;msg.textContent=e.message}
  }
  pause.onclick=()=>{if(frozen)resume(true);else if(freeze())show(time)}
  back.onclick=()=>moveStep(-1)
@@ -957,8 +1010,9 @@
   if(!surface)return
   const {gl,textures,renderer}=surface
   surface=null
-  try{for(const t of textures.values())t.dispose();renderer.dispose()}catch{}
-  gl.getExtension('WEBGL_lose_context')?.loseContext()
+  for(const t of textures.values())release(()=>t.dispose())
+  release(()=>renderer.dispose())
+  release(()=>gl.getExtension('WEBGL_lose_context')?.loseContext())
  }
  const quality=document.createElement('div')
  quality.innerHTML='<label>纹理 <select id="sampling" style="max-width:50vw"><option value="0.55">清晰</option><option value="0">自然</option><option value="0.90">更锐</option></select></label> <small id="sampleNote" style="display:inline"></small>'
@@ -1107,7 +1161,12 @@
     finally{out.width=0}
    }
    msg.textContent=error?.message||'导出失败'
-  }finally{f?.dispose?.();controls.forEach(e=>e.disabled=false);exporting=false;if(!frozen)freeSurface()}
+  }finally{
+   exporting=false
+   controls.forEach(e=>e.disabled=false)
+   if(f?.dispose)release(()=>f.dispose())
+   if(!frozen){freeSurface();owner=lib=animation=null}
+  }
  }
  full.onclick=panorama
  btn.onclick=()=>frozen?panorama():save(true)

@@ -67,3 +67,7 @@ npm install --no-save --no-package-lock @esotericsoftware/spine-webgl@4.2.121 @e
 python3 tests/physics.py
 python3 tests/physics.py --continuous
 ```
+
+## 退出与清理
+
+「返回网页」会恢复原播放器进入选帧前的播放或暂停状态，然后再清理预览资源。若页面中途换了动画状态，插件不会把旧帧写进新状态。使用上面的测试依赖运行 `python3 tests/recovery.py`，可验证资源销毁报错、导出后再次操作、退出时取消定位和恢复网页播放。

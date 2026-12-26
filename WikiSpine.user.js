@@ -3,7 +3,7 @@
 // @author       yue113
 // @namespace    https://github.com/yue113/wiki-spine-snapshot
 // @description  识别 Wiki 的 Spine 动画，逐帧预览并导出透明 PNG。
-// @version      5.0
+// @version      5.1
 // @match        https://*.gamekee.com/*
 // @match        https://bluearchive.wiki/*
 // @match        https://wiki.biligame.com/*
@@ -252,9 +252,23 @@
  #deck button{flex:1;white-space:nowrap;max-width:none;min-height:42px}
  #full{background:#ffdb95}button:disabled{opacity:.5}
  #still{background:repeating-conic-gradient(#dce7eb 0 25%,#fff 0 50%) 0 0/22px 22px;display:block;width:100%;height:min(38vh,330px);object-fit:contain}
- #seek{width:96%;margin:10px 2%}#details{font-size:12px}
+ #playbackMenu{padding:8px 10px 0;margin-bottom:6px;background:#0c2024;border-radius:10px}
+ #seek{width:96%;margin:6px 2%;height:32px;accent-color:#87edc1;touch-action:pan-y}#details{font-size:12px}
  </style><div id="deck"><button id="pause">暂停</button><button id="back">上一帧</button><button id="next">下一帧</button><button id="full">存全景</button></div>
- <div hidden id="review"><button id="bg">预览底色 · 棋盘格</button> <small style="display:inline">仅预览</small><canvas id="still"></canvas><input aria-label="逐帧定位" type="range" id="seek" min="0" step="1"><div id="details"></div></div>`
+ <div hidden id="review"><button id="bg">预览底色 · 棋盘格</button> <small style="display:inline">仅预览</small><canvas id="still"></canvas>
+ <button type="button" id="togglePlayback" aria-expanded="false" aria-controls="playbackMenu">播放设置</button>
+ <div id="playbackMenu" hidden>
+  <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px">
+   <button id="play">播放</button>
+   <label>倍速 <select id="speed">
+    <option>0.25</option><option>0.5</option><option selected>1</option><option>1.5</option><option>2</option>
+   </select></label>
+   <label><input type="checkbox" id="loop">循环</label>
+  </div>
+  <input aria-label="逐帧定位" type="range" id="seek" min="0" step="any">
+ </div>
+ <label>秒 <input id="seconds" type="number" min="0" step="any" style="width:88px;padding:6px;font-size:16px"></label> <button id="go">定位</button> <button id="zero">归零</button>
+ <div id="details"></div></div>`
  get('span').parentNode.insertBefore(bar,msg)
  get('#fold').addEventListener('click',()=>bar.hidden=get('span').hidden)
  get('#instant').insertAdjacentHTML('beforebegin','全景 <select id="size"><option value="5000">5000 方图</option><option value="4000">4000 方图</option><option value="3000">3000 方图</option><option value="fit">5000 适配</option></select><br>')
@@ -269,10 +283,8 @@
  const hooks=new WeakSet()
  const active=()=>items[list.selectedIndex]
  review.insertAdjacentHTML('afterbegin','<select aria-label="动画" id="anim" style="width:100%;max-width:100%;margin:5px 0"></select>')
- seek.insertAdjacentHTML('afterend','<label>秒 <input id="seconds" type="number" min="0" step="any" style="width:88px;padding:6px;font-size:16px"></label> <button id="go">定位</button> <button id="zero">归零</button>')
  const anim=get('#anim'),seconds=get('#seconds')
- seek.step='any'
- seek.insertAdjacentHTML('beforebegin','<div style="margin-top:6px"><label>步长 <select id="rate" style="max-width:42vw"><option value="120">1/120 秒</option><option value="60">1/60 秒</option><option value="30">1/30 秒</option><option value="90">1/90 秒</option><option value="144">1/144 秒</option><option value="240">1/240 秒</option><option value="custom">自定义</option></select></label> <label id="customStep" hidden><input id="ms" type="number" inputmode="decimal" min="0.001" step="any" value="5" style="width:64px;font-size:16px"> 毫秒</label></div>')
+ get('#details').insertAdjacentHTML('afterend','<div style="margin-top:6px"><label>步长 <select id="rate" style="max-width:42vw"><option value="120">1/120 秒</option><option value="60">1/60 秒</option><option value="30">1/30 秒</option><option value="90">1/90 秒</option><option value="144">1/144 秒</option><option value="240">1/240 秒</option><option value="custom">自定义</option></select></label> <label id="customStep" hidden><input id="ms" type="number" inputmode="decimal" min="0.001" step="any" value="5" style="width:64px;font-size:16px"> 毫秒</label></div>')
  const rate=get('#rate'),ms=get('#ms'),pref='gamekee.frameStep.v42'
  try{
   const v=JSON.parse(localStorage.getItem(pref))
@@ -485,14 +497,14 @@
  #still{touch-action:none;user-select:none;-webkit-touch-callout:none;cursor:zoom-in}
  #loupe{position:fixed;pointer-events:none;z-index:4;background:#142e30;border:2px solid #87edc1;border-radius:12px;padding:5px;text-align:center;box-shadow:0 4px 22px #0008}
  #glass{display:block;background:repeating-conic-gradient(#dce7eb 0 25%,#fff 0 50%) 0 0/18px 18px}
- #toggleCuts{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:none;min-height:42px;padding:8px 12px;margin:6px 0;background:#21484a;color:white}
- #toggleCuts::after{content:"▾";color:#a9f5d3}
- #toggleCuts[aria-expanded="true"]::after{content:"▴"}
+ :is(#toggleCuts,#togglePlayback){display:flex;align-items:center;justify-content:space-between;width:100%;max-width:none;min-height:42px;padding:8px 12px;margin:6px 0;background:#21484a;color:white}
+ :is(#toggleCuts,#togglePlayback)::after{content:"▾";color:#a9f5d3}
+ :is(#toggleCuts,#togglePlayback)[aria-expanded="true"]::after{content:"▴"}
  #cuts[hidden]{display:none}
  </style><button type="button" id="toggleCuts" aria-expanded="false" aria-controls="cuts">边缘裁切</button><div id="cuts" hidden> <button id="allAuto">四边自动</button> <button id="resetCuts">重置</button>
  ${directions.map((d,i)=>`<div class="cutRow"><b>${names[i]}</b><input aria-label="${names[i]}边滑块" type="range" min="0" max="45" step="0.01" id="${d}Cut" value="0"><input aria-label="${names[i]}边百分比" id="${d}Pct" type="number" inputmode="decimal" min="0" max="45" step="0.01" value="0"><span>%</span><button id="${d}Auto">自动</button></div>`).join('')}
- <label><input type="checkbox" id="soft">柔化底边</label> <label><input type="checkbox" id="tight">去透明留白</label><small>按可见宽高内收，点数字输入 0–45%。</small></div>`
- preview.after(edgePanel)
+ <label><input type="checkbox" id="soft">柔化底边</label><small>按可见宽高内收，点数字输入 0–45%。</small></div>`
+ review.append(edgePanel)
  const toggleCuts=get('#toggleCuts'),cutMenu=get('#cuts')
  toggleCuts.onclick=()=>{
   cutMenu.hidden=!cutMenu.hidden
@@ -500,18 +512,56 @@
  }
 
  const info=document.createElement('div')
- info.id='texInfo';info.style.whiteSpace='pre-line';preview.after(info)
+ info.id='texInfo';info.style.whiteSpace='pre-line';edgePanel.before(info)
  const glassBox=document.createElement('div')
  glassBox.id='loupe';glassBox.hidden=true
  glassBox.innerHTML='<canvas id="glass"></canvas><div id="glassNote"></div>'
  root.append(glassBox)
  const glass=get('#glass'),cuts=[0,0,0,0]
  let current=null,extent=null
+ // Measure the composite, never remove attachments or change the export camera.
+ const focused=document.createElement('canvas'),viewMode=document.createElement('button')
+ viewMode.hidden=true
+ preview.before(viewMode)
+ let originalView=false,view=null
+ viewMode.onclick=()=>{originalView=!originalView;show(time)}
+ function focusPreview(f,size){
+  view=null;viewMode.hidden=true
+  const {l,r,t,b}=extent,W=raw.width,H=raw.height
+  const area=(r-l)*(b-t)
+  const pixels=raw.getContext('2d').getImageData(0,0,W,H).data
+  let dark=0,count=0,x0=W,x1=0,y0=H,y1=0
+  for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+   const i=(y*W+x)*4
+   if(pixels[i+3]<192)continue
+   if(Math.max(pixels[i],pixels[i+1],pixels[i+2])<=12){dark++;continue}
+   count++
+   x0=Math.min(x0,x);x1=Math.max(x1,x+1)
+   y0=Math.min(y0,y);y1=Math.max(y1,y+1)
+  }
+  const w=x1-x0,h=y1-y0
+  // Require a dense, small window surrounded by an almost solid black field.
+  if(dark<area*.8||count<64||count<w*h*.25||w>(r-l)*.35||h>(b-t)*.45)return
+  viewMode.hidden=false
+  viewMode.textContent=originalView?'聚焦主体':'查看全图'
+  if(originalView)return
+  const box=bounds(f),unit=Math.max(box.w,box.h)/size
+  const dx=(x0+x1-W)/2,dy=(y0+y1-H)/2
+  const camera={x:box.x+dx*unit,y:box.y+(f.pixi?dy:-dy)*unit,
+   w:w*1.25*unit,h:h*1.25*unit}
+  const frame={...f,box:camera}
+  try{paint(frame,focused,size,true)}
+  catch{viewMode.hidden=true;return}
+  const scale=size/(1.25*Math.max(w,h))
+  const X=x=>(x-W/2-dx)*scale+focused.width/2
+  const Y=y=>(y-H/2-dy)*scale+focused.height/2
+  view={frame,edges:{l:X(l),r:X(r),t:Y(t),b:Y(b)}}
+ }
  function updatePreview(){
   if(!current||!extent)return
   const ctx=preview.getContext('2d')
-  ctx.clearRect(0,0,preview.width,preview.height);ctx.drawImage(raw,0,0)
-  clipEdges(preview,ctx,extent)
+  ctx.clearRect(0,0,preview.width,preview.height);ctx.drawImage(view?focused:raw,0,0)
+  clipEdges(preview,ctx,view?.edges||extent)
  }
  function setCut(i,value,editing=false){
   const d=directions[i],v=Math.round(Math.min(45,Math.max(0,Number(value)||0))*100)/100
@@ -534,7 +584,7 @@
   get('#'+d+'Auto').onclick=()=>{setCut(i,automatic()[i]);updatePreview()}
  })
  get('#allAuto').onclick=()=>{automatic().forEach((v,i)=>setCut(i,v));updatePreview()}
- get('#resetCuts').onclick=()=>{cuts.forEach((v,i)=>setCut(i,0));get('#soft').checked=get('#tight').checked=false;updatePreview()}
+ get('#resetCuts').onclick=()=>{cuts.forEach((v,i)=>setCut(i,0));get('#soft').checked=false;updatePreview()}
  get('#soft').onchange=updatePreview
  function clipEdges(out,ctx,a){
   if(!cuts.some(Boolean))return
@@ -600,16 +650,17 @@
  function drawLens(){
   lensRAF=0
   if(!held||!current||!extent||!frozen||exporting)return endLens()
-  const rect=preview.getBoundingClientRect(),scale=Math.min(rect.width/raw.width,rect.height/raw.height)
+  const rect=preview.getBoundingClientRect(),scale=Math.min(rect.width/preview.width,rect.height/preview.height)
   const u=held.center?0:(held.x-rect.left-rect.width/2)/scale,v=held.center?0:(held.y-rect.top-rect.height/2)/scale
-  const target=+get('#size').value||5000,ratio=target/960
+  const target=+get('#size').value||5000,ratio=target/Math.max(preview.width,preview.height)
   const css=Math.min(200,Math.floor(innerWidth*.48),Math.floor(innerHeight*.36))
   const n=Math.max(96,Math.min(480,Math.round(css*devicePixelRatio)))
   const x=Math.round(u*ratio-n/2),y=Math.round(v*ratio-n/2)
   try{
-   paint(current,glass,target,false,{x,y,n})
-   const X=a=>(a-raw.width/2)*ratio-x,Y=a=>(a-raw.height/2)*ratio-y
-   clipEdges(glass,glass.getContext('2d'),{l:X(extent.l),r:X(extent.r),t:Y(extent.t),b:Y(extent.b)})
+   paint(view?.frame||current,glass,target,false,{x,y,n})
+   const edges=view?.edges||extent
+   const X=a=>(a-preview.width/2)*ratio-x,Y=a=>(a-preview.height/2)*ratio-y
+   clipEdges(glass,glass.getContext('2d'),{l:X(edges.l),r:X(edges.r),t:Y(edges.t),b:Y(edges.b)})
    glass.style.width=glass.style.height=css+'px'
    glass.style.background=preview.style.background
    get('#glassNote').textContent=target+' px 档 · 局部重绘'
@@ -660,7 +711,7 @@
   return inset<1?0:Math.min(12,Math.ceil(1000*inset/w)/10)
  }
  function trimFull(out){
-  if(!get('#tight').checked)return out
+  if(!get('#trim').checked)return out
   const {l,r,t,b}=contour(out,out.getContext('2d'),0)
   if(!l&&!t&&r===out.width&&b===out.height)return out
   const dst=document.createElement('canvas')
@@ -720,7 +771,8 @@
  }
  function resume(seekLive){
   if(!frozen)return
-  endLens();current?.dispose?.();current=null;extent=null;raw.width=0
+  stopPlayback()
+  endLens();current?.dispose?.();current=null;extent=null;raw.width=0;view=null;focused.width=0;originalView=false
   const p=owner
   try{
    const state=p.animationState,entry=state.getCurrent?.(0)??state.getTrack?.(0)
@@ -745,23 +797,65 @@
    anim.replaceChildren(...owner.skeleton.data.animations.map(a=>new Option(a.name+' · '+a.duration.toFixed(3)+' s',a.name)))
    anim.value=animation.name
    wasPaused=owner.paused;owner.paused=true;frozen=true
-   pause.textContent='继续';btn.textContent='存选中帧';get('#instant').disabled=true
+   pause.textContent='返回网页';btn.textContent='存选中帧';get('#instant').disabled=true
    opts.hidden=true;review.hidden=false
    return true
   }catch(e){msg.textContent=e.message;return false}
  }
- function show(t){
+ const playbackMenu=get('#playbackMenu'),togglePlayback=get('#togglePlayback')
+ togglePlayback.onclick=()=>{
+  playbackMenu.hidden=!playbackMenu.hidden
+  togglePlayback.setAttribute('aria-expanded',String(!playbackMenu.hidden))
+  if(playbackMenu.hidden)pausePreview()
+ }
+ const play=get('#play'),speed=get('#speed'),loop=get('#loop')
+ let playback=null,lastTick=0
+ function stopPlayback(){
+  if(playback===null)return
+  cancelAnimationFrame(playback)
+  playback=null
+  play.textContent='播放'
+ }
+ function pausePreview(){
+  if(playback!==null)show(time)
+ }
+ function advance(){
+  const now=performance.now(),duration=animation.duration
+  const t=time+(now-lastTick)*Number(speed.value)/1000
+  lastTick=now
+  if(t>=duration&&!loop.checked)return show(duration)
+  show(t%duration,true)
+  if(current)playback=requestAnimationFrame(advance)
+  else stopPlayback()
+ }
+ play.onclick=()=>{
+  if(playback!==null)return pausePreview()
+  if(!frozen||exporting||!(animation.duration>0))return
+  if(time>=animation.duration)show(0)
+  lastTick=performance.now()
+  play.textContent='暂停'
+  playback=requestAnimationFrame(advance)
+ }
+ speed.onchange=()=>{if(playback!==null)lastTick=performance.now()}
+ seek.onpointerdown=seconds.onfocus=pausePreview
+ get('#fold').addEventListener('click',pausePreview)
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)pausePreview()})
+ function show(t,playing=false){
+  if(!playing)stopPlayback()
   if(!frozen||!Number.isFinite(t))return
   time=Math.min(animation.duration,Math.max(0,t))
+  play.disabled=!(animation.duration>0)
   seek.max=animation.duration;seek.value=time;seconds.max=animation.duration;seconds.value=+time.toFixed(6)
   statusLine()
   const still=get('#still')
-  endLens();extent=null;current?.dispose?.();current=null
+  endLens();view=null;viewMode.hidden=true;extent=null;current?.dispose?.();current=null
   try{
    const f=geometry();current=f
-   paint(f,raw,960,true)
+   paint(f,raw,playing?480:960,true)
    extent=contour(raw,raw.getContext('2d'),32)
-   current=f;still.width=raw.width;still.height=raw.height
+   focusPreview(f,playing?480:960)
+   const source=view?focused:raw
+   still.width=source.width;still.height=source.height
    textureInfo(f);updatePreview();msg.textContent=''
   }
   catch(e){current?.dispose?.();current=null;still.width=0;msg.textContent=e.message}
@@ -770,7 +864,7 @@
  back.onclick=()=>moveStep(-1)
  next.onclick=()=>moveStep(1)
  seek.oninput=()=>show(+seek.value)
- anim.onchange=()=>{animation=owner.skeleton.data.findAnimation(anim.value);show(0)}
+ anim.onchange=()=>{originalView=false;animation=owner.skeleton.data.findAnimation(anim.value);show(0)}
  get('#go').onclick=()=>show(+seconds.value)
  seconds.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();show(+seconds.value)}}
  get('#zero').onclick=()=>show(0)
@@ -893,7 +987,7 @@
   }
   }
   if(roi)return
-  if(out!==raw&&cuts.some(Boolean))clipEdges(out,ctx,contour(out,ctx,32))
+  if(out!==raw&&out!==focused&&cuts.some(Boolean))clipEdges(out,ctx,contour(out,ctx,32))
   let color=false
   for(let row=0;row<H&&!color;row+=64){
    const pixels=ctx.getImageData(0,row,W,Math.min(H-row,64)).data
@@ -902,6 +996,7 @@
   if(!color)throw Error('画面为空或只有黑影，请确认已登录且角色已加载')
  }
  async function panorama(){
+  pausePreview()
   if(exporting)return
   let f
   try{if(!frozen)selectPlayer();f=geometry()}catch(e){msg.textContent=e.message;return}

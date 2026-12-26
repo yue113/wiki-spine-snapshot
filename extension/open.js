@@ -1,3 +1,4 @@
+document.querySelector('#version').textContent=chrome.runtime.getManifest().version
 const statusBox=document.querySelector('#status')
 document.querySelector('#run').onclick=async()=>{
  try{

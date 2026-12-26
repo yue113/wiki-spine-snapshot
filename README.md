@@ -55,3 +55,15 @@ python3 tests/check.py
 ```
 
 可用环境变量 `CHROMIUM` 指定浏览器，`SPINE_WEBGL` 指向本地的 `spine-webgl.js`。测试读取 ZIP 中的实际脚本和用户脚本，在 Chromium 竖屏视口中运行。Pixi 场景为测试替身，Spine 场景使用真实运行时和简化的播放器。扩展安装、自动注入和手机真机仍需另测。
+
+## 长动画的物理定位
+
+对支持的 Spine 4.2 物理约束，面板在本次选帧中保留少量模拟状态。第一次跨过未计算的片段时，仍按每秒 60 步补算并分批让出浏览器主线程。等待时可以重新定位或退出。再次拖动或播放会接着最近的完整步计算，最后不足一整步的部分单独计算。换动作或退出会清空缓存。无法识别的物理状态结构沿用逐步重算。
+
+安装以下可选测试依赖并运行物理测试，可用合成的两级弹簧动画分别验证 Spine WebGL 和 PixiJS 的姿态、重置关键帧、跳转、播放、循环和导出。加上 `--continuous` 会在每种运行时以两倍速完整播放 120 秒的动画。
+
+```sh
+npm install --no-save --no-package-lock @esotericsoftware/spine-webgl@4.2.121 @esotericsoftware/spine-pixi-v8@4.2.121 pixi.js@8.16.0
+python3 tests/physics.py
+python3 tests/physics.py --continuous
+```

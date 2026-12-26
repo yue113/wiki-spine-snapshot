@@ -367,7 +367,73 @@
    }catch{}
   }
  }
- function pixiFrame(){
+ // Cache only the physics integrator on our private, single-track skeleton.
+ // Keep ticks on the original 60 Hz grid. A fractional last step is never a checkpoint.
+ let physicsCache=null,seekJob=null
+ function cacheFor(sk){
+  const constraints=sk.physicsConstraints
+  if(!frozen||!Number.isFinite(sk.time)||!constraints?.length||
+     !constraints.every(c=>typeof c._reset==='boolean'&&Number.isFinite(c.lastTime)))return null
+  const key=[owner,owner.skeleton,sk.data,sk.skin,sk.x,sk.y,sk.scaleX,sk.scaleY,animation,animation.duration,constraints.length]
+  if(physicsCache&&key.every((v,i)=>v===physicsCache.key[i]))return physicsCache
+  // Runtime variants with an unfamiliar layout use the original replay path.
+  const fields=Object.keys(constraints[0]).filter(k=>typeof constraints[0][k]==='number')
+  if(!fields.includes('remaining')||!fields.includes('lastTime')||
+     !constraints.every(c=>fields.every(k=>typeof c[k]==='number'&&Object.getOwnPropertyDescriptor(c,k)?.writable)))return null
+  const width=(fields.length+1)*constraints.length
+  // At most 240 sparse samples and roughly 2 MiB of doubles, plus the most recent tick.
+  const capacity=Math.max(1,Math.min(240,Math.floor(262144/width)))
+  const stride=Math.max(30,Math.ceil(animation.duration*60/capacity))
+  return physicsCache={key,fields,width,stride,points:new Map(),last:null}
+ }
+ function checkpoint(cache,sk,entry,tick){
+  const values=new Float64Array(cache.width)
+  let i=0
+  for(const constraint of sk.physicsConstraints){
+   values[i++]=Number(constraint._reset)
+   for(const k of cache.fields)values[i++]=constraint[k]
+  }
+  const point={tick,clock:sk.time,track:entry.trackTime,values}
+  cache.last=point
+  if(tick%cache.stride===0)cache.points.set(tick,point)
+ }
+ function solvePhysics(sk,entry,step,slice){
+  const cache=cacheFor(sk),end=Math.ceil(time*60)
+  let point=null
+  if(cache&&end>1){
+   if(cache.last?.tick<end)point=cache.last
+   for(let i=Math.floor((end-1)/cache.stride)*cache.stride;i>(point?.tick||0);i-=cache.stride){
+    if(cache.points.has(i)){point=cache.points.get(i);break}
+   }
+  }
+  // Apply the anchor pose first to reconstruct bones, slots and animation event cursors.
+  entry.trackTime=point?.track??0
+  step(entry.trackTime,0)
+  if(point){
+   sk.time=point.clock
+   let j=0
+   for(const constraint of sk.physicsConstraints){
+    constraint._reset=!!point.values[j++]
+    for(const k of cache.fields)constraint[k]=point.values[j++]
+   }
+  }
+  const start=point?.tick||0,deadline=performance.now()+8
+  for(let i=start+1;i<=end;i++){
+   step(Math.min(time,i/60),Math.min(1/60,time-(i-1)/60))
+   if(!cache||i===end)continue
+   const n=i-start
+   const defer=slice&&i+1<end&&(n>=360||(n%24===0&&performance.now()>=deadline))
+   if(defer||i%cache.stride===0||i===end-1)checkpoint(cache,sk,entry,i)
+   if(defer)return false
+  }
+  return true
+ }
+ function cancelSeek(){
+  if(seekJob===null)return
+  cancelAnimationFrame(seekJob);seekJob=null
+  play.disabled=full.disabled=btn.disabled=false
+ }
+ function pixiFrame(slice){
   const {node,P,renderer}=owner,source=node.skeleton
   const v8=parseInt(P.VERSION)>=8
   if(!source||!renderer?.render)throw Error('请等角色加载完成')
@@ -381,8 +447,10 @@
    resetPose(sk)
    const e=clone.state.setAnimation(0,animation.name,false)
    if(source.data.physicsConstraints?.length){
-    clone.update(0)
-    for(let i=0;i<Math.ceil(time*60);i++)clone.update(Math.min(1/60,time-i/60))
+    if(!solvePhysics(sk,e,(_,dt)=>clone.update(dt),slice)){
+     group.destroy({children:true,texture:false,textureSource:false,baseTexture:false})
+     return null
+    }
    }else{e.trackTime=time;clone.update(0)}
    const a=sk.getBoundsRect?.()||clone.getLocalBounds()
    if(!(a.width>0&&a.height>0&&Number.isFinite(a.width+a.height)))throw Error('动画当前帧为空')
@@ -464,7 +532,7 @@
  }
  // Independent runtime state: no page event callbacks, mixing history or image cache.
  function resetPose(sk){(sk.setToSetupPose||sk.setupPose).call(sk)}
- function pose(){
+ function pose(slice){
   const source=owner.skeleton
   const sk=new lib.Skeleton(source.data)
   sk.x=source.x;sk.y=source.y;sk.scaleX=source.scaleX;sk.scaleY=source.scaleY
@@ -479,8 +547,7 @@
    sk.updateWorldTransform(lib.Physics?.update)
   }
   if(source.data.physicsConstraints?.length){
-   apply(0,0)
-   for(let i=1;i<=Math.ceil(time*60);i++)apply(Math.min(time,i/60),Math.min(1/60,time-(i-1)/60))
+   if(!solvePhysics(sk,entry,apply,slice))return null
   }else apply(time,0)
   return sk
  }
@@ -748,8 +815,10 @@
   const line=flat[Math.min(flat.length-1,Math.ceil(w*.012))]-1
   return Math.max(0,Math.min(40,Math.round(1000*(last-line)/h)/10))
  }
- function geometry(){
-  if(owner.pixi)return pixiFrame()
+ function geometry(slice=false){
+  if(owner.pixi)return pixiFrame(slice)
+  const skeleton=pose(slice)
+  if(!skeleton)return null
   const tint=owner.sceneRenderer?.twoColorTint??true
   const renderer=new lib.SkeletonRenderer(owner.context,tint)
   renderer.premultipliedAlpha=!!(owner.config?.premultipliedAlpha??!!owner.animationState.getTrack)
@@ -766,12 +835,12 @@
    draw(tex,v,idx){
     if(idx.length)parts.push({img:tex.getImage(),vertices:new Float32Array(v),indices:new Uint16Array(idx),blend})
    }
-  },pose())
+  },skeleton)
   return {lib,tint,parts,id:Math.round(time*1000000)+'us',alpha:owner.context.gl.getContextAttributes()?.premultipliedAlpha??true}
  }
  function resume(seekLive){
   if(!frozen)return
-  stopPlayback()
+  stopPlayback();cancelSeek();physicsCache=null
   endLens();current?.dispose?.();current=null;extent=null;raw.width=0;view=null;focused.width=0;originalView=false
   const p=owner
   try{
@@ -843,14 +912,27 @@
  function show(t,playing=false){
   if(!playing)stopPlayback()
   if(!frozen||!Number.isFinite(t))return
+  cancelSeek()
   time=Math.min(animation.duration,Math.max(0,t))
   play.disabled=!(animation.duration>0)
   seek.max=animation.duration;seek.value=time;seconds.max=animation.duration;seconds.value=+time.toFixed(6)
   statusLine()
-  const still=get('#still')
   endLens();view=null;viewMode.hidden=true;extent=null;current?.dispose?.();current=null
+  renderPreview(playing)
+ }
+ function renderPreview(playing){
+  const still=get('#still')
   try{
-   const f=geometry();current=f
+   const f=geometry(!playing)
+   if(!f){
+    // Yield during a cold seek. A new seek or exit cancels the pending frame.
+    still.width=0
+    play.disabled=full.disabled=btn.disabled=true
+    msg.textContent='正在计算物理帧…'
+    seekJob=requestAnimationFrame(()=>{cancelSeek();renderPreview(false)})
+    return
+   }
+   current=f
    paint(f,raw,playing?480:960,true)
    extent=contour(raw,raw.getContext('2d'),32)
    focusPreview(f,playing?480:960)
@@ -864,7 +946,7 @@
  back.onclick=()=>moveStep(-1)
  next.onclick=()=>moveStep(1)
  seek.oninput=()=>show(+seek.value)
- anim.onchange=()=>{originalView=false;animation=owner.skeleton.data.findAnimation(anim.value);show(0)}
+ anim.onchange=()=>{physicsCache=null;originalView=false;animation=owner.skeleton.data.findAnimation(anim.value);show(0)}
  get('#go').onclick=()=>show(+seconds.value)
  seconds.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();show(+seconds.value)}}
  get('#zero').onclick=()=>show(0)
